@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  --sc-paper: #FBF6EE;
+  --sc-surface: #FFFFFF;
+  --sc-ink: #1F2A2E;
+  --sc-ink-muted: rgba(31, 42, 46, 0.72);
+  --sc-border: rgba(31, 42, 46, 0.14);
+  --sc-border-strong: rgba(31, 42, 46, 0.26);
+  --sc-teal: #0F6E66;
+  --sc-teal-deep: #0A4F4A;
+  --sc-on-teal: #FFFFFF;
+  --sc-amber: #E9A23B;
+  --sc-amber-soft: rgba(233, 162, 59, 0.16);
+  --sc-on-amber: #1F2A2E;
+  --sc-brick: #B3423A;
+  --sc-on-brick: #FFFFFF;
+  color-scheme: light;
+}
+
+.dark,
+[data-theme="dark"] {
+  --sc-paper: #141C1F;
+  --sc-surface: #1C272B;
+  --sc-ink: #F3ECE0;
+  --sc-ink-muted: rgba(243, 236, 224, 0.72);
+  --sc-border: rgba(243, 236, 224, 0.16);
+  --sc-border-strong: rgba(243, 236, 224, 0.30);
+  --sc-teal: #3BA99C;
+  --sc-teal-deep: #68C7BB;
+  --sc-on-teal: #141C1F;
+  --sc-amber: #E9A23B;
+  --sc-amber-soft: rgba(233, 162, 59, 0.20);
+  --sc-on-amber: #141C1F;
+  --sc-brick: #E06B63;
+  --sc-on-brick: #141C1F;
+  color-scheme: dark;
+}
+
+@theme {
+  --color-paper: var(--sc-paper);
+  --color-surface: var(--sc-surface);
+  --color-ink: var(--sc-ink);
+  --color-ink-muted: var(--sc-ink-muted);
+  --color-line: var(--sc-border);
+  --color-line-strong: var(--sc-border-strong);
+  --color-teal: var(--sc-teal);
+  --color-teal-deep: var(--sc-teal-deep);
+  --color-on-teal: var(--sc-on-teal);
+  --color-amber: var(--sc-amber);
+  --color-amber-soft: var(--sc-amber-soft);
+  --color-on-amber: var(--sc-on-amber);
+  --color-brick: var(--sc-brick);
+  --color-on-brick: var(--sc-on-brick);
+
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-tamil: "Noto Sans Tamil", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-body);
+    background-color: var(--sc-paper);
+    color: var(--sc-ink);
+  }
+
+  /* Calm 200ms theme crossfade applied ONLY after React mounts so initial load never flashes */
+  html.theme-ready,
+  html.theme-ready body,
+  html.theme-ready header,
+  html.theme-ready section,
+  html.theme-ready article,
+  html.theme-ready div,
+  html.theme-ready button,
+  html.theme-ready a,
+  html.theme-ready input,
+  html.theme-ready textarea {
+    transition-property: background-color, border-color, color, fill, stroke;
+    transition-duration: 200ms;
+    transition-timing-function: ease-out;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    color: var(--sc-teal-deep);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--sc-teal);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--sc-teal);
+    color: var(--sc-on-teal);
+  }
+
+  /* Study Circle scrollbars (Light + Dark Mode) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sc-border-strong) var(--sc-paper);
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--sc-paper);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--sc-border-strong);
+    border: 2px solid var(--sc-paper);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--sc-teal);
+  }
+
+  /* Prevent Chrome yellow/blue autofill flash in Light & Dark Mode */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill {
+    -webkit-text-fill-color: var(--sc-ink);
+    -webkit-box-shadow: 0 0 0 1000px var(--sc-surface) inset;
+    caret-color: var(--sc-ink);
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  /* Native range, date/time, and file input theming */
+  input[type='range'] {
+    accent-color: var(--sc-teal);
+  }
+
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='time']::-webkit-calendar-picker-indicator,
+  input[type='datetime-local']::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.78;
+    filter: var(--sc-picker-filter, none);
+  }
+
+  .dark input[type='date']::-webkit-calendar-picker-indicator,
+  .dark input[type='time']::-webkit-calendar-picker-indicator,
+  .dark input[type='datetime-local']::-webkit-calendar-picker-indicator {
+    filter: invert(0.92) sepia(0.1) saturate(0.8);
+  }
+
+  input::file-selector-button {
+    font-family: var(--font-body);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--sc-teal-deep);
+    background-color: var(--sc-paper);
+    border: 1px solid var(--sc-teal);
+    border-radius: 9999px;
+    padding: 0.45rem 0.9rem;
+    margin-right: 0.75rem;
+    cursor: pointer;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

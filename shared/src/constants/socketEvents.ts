@@ -1,0 +1,22 @@
+export const SOCKET_EVENTS = {
+  QUEUE_JOIN: 'QUEUE_JOIN',
+  QUEUE_STATUS: 'QUEUE_STATUS',
+  ROOM_JOINED: 'ROOM_JOINED',
+  ROUND_START: 'ROUND_START',
+  ROLE_ASSIGN: 'ROLE_ASSIGN',
+  PROMPT_ASSIGN: 'PROMPT_ASSIGN',
+  TIMER_SYNC: 'TIMER_SYNC',
+  TURN_START: 'TURN_START',
+  TURN_END: 'TURN_END',
+  TRANSCRIPT_UPDATE: 'TRANSCRIPT_UPDATE',
+  ROUND_END: 'ROUND_END',
+  BADGE_ROUND_START: 'BADGE_ROUND_START',
+  BADGE_SUBMIT: 'BADGE_SUBMIT',
+  BADGES_REVEAL: 'BADGES_REVEAL',
+  PEER_LEFT: 'PEER_LEFT',
+} as const;
+
+export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
+
+export const CIRCLE_ROLES = ['explainer', 'questioner', 'summarizer', 'participant'] as const;
+export type CircleRole = (typeof CIRCLE_ROLES)[number];
