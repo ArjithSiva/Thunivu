@@ -303,8 +303,10 @@ export class RoomManager {
     });
     this.userToRoomId.set(user.id, roomId);
 
-    // Auto-pause Minutes Box when a new participant joins so everyone consents again.
+    // Auto-pause Minutes Box when a new participant joins so EVERY participant must re-consent.
+    // Keep minutesHistoricalConsentUserIds intact so prior consented participants still get summaries.
     if (room.minutesStatus === 'active' || room.minutesStatus === 'awaiting_consent') {
+      room.minutesConsentedUserIds.clear();
       room.minutesStatus = 'paused';
       room.minutesPauseReason =
         'A new participant joined. Minutes Box is paused until everyone consents again.';
@@ -1227,9 +1229,11 @@ export class RoomManager {
     this.io?.to(room.roomId).emit(SOCKET_EVENTS.MINUTES_STATE, this.buildMinutesState(room));
   }
 
-  private pauseMinutesForReconnect(room: InternalRoom, userId: string) {
+  private pauseMinutesForReconnect(room: InternalRoom, _userId: string) {
     if (room.minutesStatus !== 'active' && room.minutesStatus !== 'awaiting_consent') return;
-    room.minutesConsentedUserIds.delete(userId);
+    // Clear live consent for every participant so everyone must explicitly re-consent.
+    // Keep minutesHistoricalConsentUserIds intact so prior consented participants still get summaries.
+    room.minutesConsentedUserIds.clear();
     room.minutesStatus = 'paused';
     room.minutesPauseReason =
       'A participant reconnected. Minutes Box is paused until everyone consents again.';
@@ -1254,6 +1258,12 @@ export class RoomManager {
     const room = this.rooms.get(roomId);
     if (!room) return null;
     return this.buildMinutesState(room);
+  }
+
+  hasMinutesConsentHistory(roomId: string, userId: string): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room) return false;
+    return room.minutesHistoricalConsentUserIds.has(userId);
   }
 
   setMinutesConsent(roomId: string, userId: string, consent: boolean): MinutesStatePayload | null {

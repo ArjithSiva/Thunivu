@@ -378,4 +378,72 @@ describe('Phase 2 — Minutes Box API, Whisper Reliability & DPDP', () => {
       .expect(201);
     expect(smallFin.body.facultySummaryCreated).toBe(false);
   });
+
+  it('returns 202 room_still_active for an early leaver while active and lets them finalize once ended', async () => {
+    const appEnv = createTestEnv();
+    const userStore = new InMemoryUserStore();
+    const sessionStore = new InMemorySessionStore();
+    const syllabusStore = new InMemorySyllabusStore();
+    const minutesStore = new InMemoryMinutesStore();
+    const roomManager = new RoomManager({ appEnv, userStore, sessionStore });
+
+    const app = createApp(appEnv, {
+      userStore,
+      sessionStore,
+      syllabusStore,
+      minutesStore,
+      roomManager,
+    });
+
+    const p1 = await registerAndGetCsrf(app, { email: 'e1@edu.in', name: 'Early One' });
+    const p2 = await registerAndGetCsrf(app, { email: 'e2@edu.in', name: 'Early Two' });
+    const p3 = await registerAndGetCsrf(app, { email: 'e3@edu.in', name: 'Early Three' });
+
+    const createRes = await p1.agent
+      .post('/api/rooms/private')
+      .set('x-csrf-token', p1.csrfToken)
+      .send({ subjectCode: 'EE3251', unitId: 'ee3251-u1', level: 1 })
+      .expect(201);
+    const { roomId, joinCode } = createRes.body as { roomId: string; joinCode: string };
+
+    await p2.agent
+      .post('/api/rooms/private/join')
+      .set('x-csrf-token', p2.csrfToken)
+      .send({ joinCode })
+      .expect(200);
+    await p3.agent
+      .post('/api/rooms/private/join')
+      .set('x-csrf-token', p3.csrfToken)
+      .send({ joinCode })
+      .expect(200);
+
+    roomManager.setMinutesConsent(roomId, p1.userId, true);
+    roomManager.setMinutesConsent(roomId, p2.userId, true);
+    roomManager.setMinutesConsent(roomId, p3.userId, true);
+
+    await p1.agent
+      .post(`/api/minutes/rooms/${roomId}/chunk`)
+      .set('x-csrf-token', p1.csrfToken)
+      .attach('audio', Buffer.from('early-audio'), { filename: 'e.webm', contentType: 'audio/webm' })
+      .expect(201);
+
+    // p3 leaves permanently while p1 and p2 remain active in the circle
+    await roomManager.handlePermanentLeave(roomId, p3.userId);
+
+    const earlyPending = await p3.agent
+      .post(`/api/minutes/rooms/${roomId}/finalize`)
+      .set('x-csrf-token', p3.csrfToken)
+      .expect(202);
+    expect(earlyPending.body.status).toBe('room_still_active');
+
+    // Once p2 also leaves, room ends automatically — p3 can now finalize cleanly
+    await roomManager.handlePermanentLeave(roomId, p2.userId);
+
+    const afterEnd = await p3.agent
+      .post(`/api/minutes/rooms/${roomId}/finalize`)
+      .set('x-csrf-token', p3.csrfToken)
+      .expect(201);
+    expect(afterEnd.body.summary).not.toBeNull();
+    expect(afterEnd.body.summary.sessionId).toBe(roomId);
+  });
 });

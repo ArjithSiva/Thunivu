@@ -1,4 +1,5 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
+import { MINUTES_FACULTY_MIN_PARTICIPANTS } from '@thunivu/shared';
 
 const MinutesNewWordSubSchema = new Schema(
   {
@@ -60,7 +61,7 @@ const FacultyGroupSummaryMongooseSchema = new Schema(
     subjectCode: { type: String, required: true, index: true },
     unitId: { type: String, required: true },
     topic: { type: String, required: true },
-    participantCount: { type: Number, required: true, min: 2 },
+    participantCount: { type: Number, required: true, min: MINUTES_FACULTY_MIN_PARTICIPANTS },
     topicsDiscussed: { type: [String], default: [] },
     commonUsefulPhrases: { type: [String], default: [] },
     sharedNewWords: { type: [MinutesNewWordSubSchema], default: [] },

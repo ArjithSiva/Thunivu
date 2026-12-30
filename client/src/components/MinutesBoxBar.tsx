@@ -95,7 +95,7 @@ export function MinutesBoxBar({
   const sampleBufRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const hadSoundInCycleRef = useRef(false);
   const energyIntervalRef = useRef<number | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const abortSetRef = useRef<Set<AbortController>>(new Set());
 
   const cleanupCapture = useCallback(() => {
     activeRef.current = false;
@@ -127,20 +127,20 @@ export function MinutesBoxBar({
     }
     analyserRef.current = null;
     sampleBufRef.current = null;
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
+    for (const controller of abortSetRef.current) {
+      controller.abort();
     }
+    abortSetRef.current.clear();
   }, []);
 
   const uploadChunk = useCallback(
-    async (blob: Blob, mimeType: string, durationSeconds: number) => {
+    async (blob: Blob, mimeType: string, durationSeconds: number, hadAudibleSignal: boolean) => {
       if (!activeRef.current) return;
       if (blob.size < MIN_BLOB_BYTES) return;
-      if (!hadSoundInCycleRef.current) return;
+      if (!hadAudibleSignal) return;
 
       const controller = new AbortController();
-      abortRef.current = controller;
+      abortSetRef.current.add(controller);
       setUploading(true);
       try {
         const csrf = await ensureCsrfToken();
@@ -161,12 +161,16 @@ export function MinutesBoxBar({
         if (res.status === 409) {
           // Server stopped/paused mid-flight — halt capture immediately.
           cleanupCapture();
+        } else if (res.status === 400 || res.status === 415) {
+          // Browser emitted an unsupported fallback MIME type — stop retrying every cycle.
+          setCaptureError("This browser's audio format isn't supported for Minutes Box.");
+          cleanupCapture();
         }
       } catch {
         // Quietly skip transient network glitches without disrupting the live circle.
       } finally {
-        setUploading(false);
-        if (abortRef.current === controller) abortRef.current = null;
+        abortSetRef.current.delete(controller);
+        setUploading(abortSetRef.current.size > 0);
       }
     },
     [roomId, cleanupCapture],
@@ -207,7 +211,9 @@ export function MinutesBoxBar({
       const actualMime = recorder.mimeType || mimeType;
       const chunks: Blob[] = [];
       const startedAt = Date.now();
-      hadSoundInCycleRef.current = false;
+      // Bypass silence gate when AudioContext is missing or suspended (e.g., iOS Safari).
+      hadSoundInCycleRef.current =
+        !audioCtxRef.current || audioCtxRef.current.state !== 'running';
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -217,7 +223,11 @@ export function MinutesBoxBar({
         if (cancelled || !activeRef.current) return;
         const durationSec = Math.round((Date.now() - startedAt) / 1000);
         const blob = new Blob(chunks, { type: actualMime });
-        void uploadChunk(blob, actualMime, durationSec);
+        const hadSignal =
+          hadSoundInCycleRef.current ||
+          !audioCtxRef.current ||
+          audioCtxRef.current.state !== 'running';
+        void uploadChunk(blob, actualMime, durationSec, hadSignal);
         startCycle();
       };
 
@@ -246,6 +256,9 @@ export function MinutesBoxBar({
 
         try {
           const ctx = new AudioContext();
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => undefined);
+          }
           const source = ctx.createMediaStreamSource(isolated);
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 256;
@@ -254,6 +267,10 @@ export function MinutesBoxBar({
           analyserRef.current = analyser;
           sampleBufRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
           energyIntervalRef.current = window.setInterval(() => {
+            if (!audioCtxRef.current || audioCtxRef.current.state !== 'running') {
+              hadSoundInCycleRef.current = true;
+              return;
+            }
             if (computeHasAudibleEnergy(analyserRef.current, sampleBufRef.current)) {
               hadSoundInCycleRef.current = true;
             }

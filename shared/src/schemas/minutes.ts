@@ -122,7 +122,7 @@ export const FacultyGroupSummaryPublicSchema = z
     subjectCode: z.enum(COURSE_CODES),
     unitId: z.string().min(1),
     topic: z.string().min(1).max(240),
-    participantCount: z.number().int().min(2),
+    participantCount: z.number().int().min(MINUTES_FACULTY_MIN_PARTICIPANTS),
     topicsDiscussed: z.array(z.string().min(1).max(200)).max(8),
     commonUsefulPhrases: z.array(z.string().min(1).max(240)).max(10),
     sharedNewWords: z.array(MinutesNewWordSchema).max(12),

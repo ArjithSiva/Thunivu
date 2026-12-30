@@ -160,15 +160,22 @@ describe('Phase 1 — Minutes Box Consent, Privacy & Store', () => {
     roomManager.setMinutesConsent(roomId, u1.id, true);
     roomManager.setMinutesConsent(roomId, u2.id, true);
 
-    // Late join auto-pauses
+    // Late join auto-pauses AND clears live consent for every participant
     await roomManager.joinPrivateRoom({ userId: u3.id, joinCode, textOnly: false, useRealName: false });
     const paused = roomManager.getMinutesState(roomId)!;
     expect(paused.status).toBe('paused');
+    expect(paused.consentedCount).toBe(0);
     expect(paused.pauseReason).toMatch(/new participant/i);
     expect(roomManager.canAcceptMinutesChunk(roomId, u1.id).ok).toBe(false);
 
-    // Re-consent activates again
-    expect(roomManager.setMinutesConsent(roomId, u3.id, true)!.status).toBe('active');
+    // Prior consented participants remain eligible for their summary
+    expect(roomManager.hasMinutesConsentHistory(roomId, u1.id)).toBe(true);
+    expect(roomManager.hasMinutesConsentHistory(roomId, u2.id)).toBe(true);
+
+    // Only the new joiner opting in is NOT enough — all 3 must re-consent
+    expect(roomManager.setMinutesConsent(roomId, u3.id, true)!.status).toBe('awaiting_consent');
+    expect(roomManager.setMinutesConsent(roomId, u1.id, true)!.status).toBe('awaiting_consent');
+    expect(roomManager.setMinutesConsent(roomId, u2.id, true)!.status).toBe('active');
 
     // Enforce MINUTES_MAX_CHUNKS_PER_PARTICIPANT (40 chunks per peer, 160 room total)
     for (let i = 0; i < MINUTES_MAX_CHUNKS_PER_PARTICIPANT; i += 1) {
@@ -303,8 +310,45 @@ describe('Phase 1 — Minutes Box Consent, Privacy & Store', () => {
       demoLabel: 'Demo response',
     });
     expect(FacultyGroupSummaryPublicSchema.safeParse(group).success).toBe(true);
+    expect(FacultyGroupSummaryPublicSchema.safeParse({ ...group, participantCount: 2 }).success).toBe(false);
     expect(() =>
       FacultyGroupSummaryPublicSchema.parse({ ...group, leaderboard: [] }),
     ).toThrow();
+  });
+
+  it('requires full re-consent from every participant after a peer reconnects', async () => {
+    const { userStore, roomManager } = setupManager();
+    const u1 = await createUser(userStore, 'r1@edu.in', 'ReconOne');
+    const u2 = await createUser(userStore, 'r2@edu.in', 'ReconTwo');
+
+    const { roomId, joinCode } = await roomManager.createPrivateRoom({
+      userId: u1.id,
+      subjectCode: 'EE3251',
+      unitId: 'ee3251-u1',
+      level: 1,
+      textOnly: false,
+      useRealName: false,
+    });
+    await roomManager.joinPrivateRoom({ userId: u2.id, joinCode, textOnly: false, useRealName: false });
+    roomManager.setMinutesConsent(roomId, u1.id, true);
+    expect(roomManager.setMinutesConsent(roomId, u2.id, true)!.status).toBe('active');
+
+    // Simulate u2 reconnecting
+    const room = roomManager.getRoomById(roomId)!;
+    (
+      roomManager as unknown as {
+        pauseMinutesForReconnect: (r: typeof room, uid: string) => void;
+      }
+    ).pauseMinutesForReconnect(room, u2.id);
+
+    const paused = roomManager.getMinutesState(roomId)!;
+    expect(paused.status).toBe('paused');
+    expect(paused.consentedCount).toBe(0);
+    expect(roomManager.hasMinutesConsentHistory(roomId, u1.id)).toBe(true);
+    expect(roomManager.hasMinutesConsentHistory(roomId, u2.id)).toBe(true);
+
+    // u2 alone re-consenting must NOT reactivate until u1 also re-consents
+    expect(roomManager.setMinutesConsent(roomId, u2.id, true)!.status).toBe('awaiting_consent');
+    expect(roomManager.setMinutesConsent(roomId, u1.id, true)!.status).toBe('active');
   });
 });

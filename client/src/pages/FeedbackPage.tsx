@@ -38,6 +38,7 @@ export function FeedbackPage() {
   const [localAudioUrl, setLocalAudioUrl] = useState<string | null>(null);
   const [minutesSummary, setMinutesSummary] = useState<MinutesSummaryPublic | null>(null);
   const [minutesPending, setMinutesPending] = useState(false);
+  const [minutesNotice, setMinutesNotice] = useState<string | null>(null);
   const [deletingMinutes, setDeletingMinutes] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -121,6 +122,8 @@ export function FeedbackPage() {
     let cancelled = false;
     let retryTimer: number | null = null;
     const abortController = new AbortController();
+    const MAX_FINALIZE_ATTEMPTS = 7;
+    const RETRY_DELAY_MS = 2500;
     async function resolveMinutes(attempt = 0) {
       try {
         const csrf = await ensureCsrfToken();
@@ -135,12 +138,33 @@ export function FeedbackPage() {
           },
         );
         if (cancelled) return;
-        if (res.status === 202 && attempt < 3) {
-          setMinutesPending(true);
-          retryTimer = window.setTimeout(() => void resolveMinutes(attempt + 1), 1500);
+        if (res.status === 202) {
+          const pendingJson = (await res.json().catch(() => ({}))) as {
+            status?: string;
+            message?: string;
+          };
+          if (pendingJson.status === 'room_still_active') {
+            setMinutesPending(false);
+            setMinutesNotice(
+              pendingJson.message ??
+                'Your summary will appear in History once the circle finishes.',
+            );
+            return;
+          }
+          if (attempt + 1 < MAX_FINALIZE_ATTEMPTS) {
+            setMinutesPending(true);
+            setMinutesNotice(null);
+            retryTimer = window.setTimeout(() => void resolveMinutes(attempt + 1), RETRY_DELAY_MS);
+            return;
+          }
+          setMinutesPending(false);
+          setMinutesNotice(
+            'Your summary is still being prepared — check History in a moment.',
+          );
           return;
         }
         setMinutesPending(false);
+        setMinutesNotice(null);
         if (!res.ok) return; // 409 NO_MINUTES_DATA when Minutes Box was not used
         const json = (await res.json()) as { summary?: unknown };
         if (json.summary) {
@@ -383,6 +407,17 @@ export function FeedbackPage() {
           className="rounded-2xl border border-line bg-surface px-4 py-3 text-xs text-ink-muted"
         >
           Preparing your gentle Minutes Box summary…
+        </div>
+      )}
+      {minutesNotice && !minutesSummary && (
+        <div
+          role="status"
+          className="rounded-2xl border border-line bg-surface px-4 py-3 text-xs text-ink-muted"
+        >
+          {minutesNotice}{' '}
+          <Link to="/history" className="font-semibold text-teal-deep underline underline-offset-2">
+            Open History
+          </Link>
         </div>
       )}
       {minutesSummary && (

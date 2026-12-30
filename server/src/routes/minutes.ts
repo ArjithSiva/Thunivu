@@ -212,10 +212,23 @@ export function createMinutesRouter(options: {
           res.json({ summary: existing, alreadyFinalized: true });
           return;
         }
-        res.status(403).json({
-          error: { code: 'FORBIDDEN', message: 'You are not a participant in this room.' },
-        });
-        return;
+        // Check eligibility for a participant who consented earlier and left early.
+        if (roomManager.hasMinutesConsentHistory(roomId, userId)) {
+          const room = roomManager.getRoomById(roomId);
+          if (room && room.status !== 'ended') {
+            res.status(202).json({
+              status: 'room_still_active',
+              message: 'Your summary will appear in History once the circle finishes.',
+            });
+            return;
+          }
+          // Room has ended/emptied — fall through to allow idempotent finalize.
+        } else {
+          res.status(403).json({
+            error: { code: 'FORBIDDEN', message: 'You are not a participant in this room.' },
+          });
+          return;
+        }
       }
 
       const claim = roomManager.claimMinutesFinalize(roomId);
