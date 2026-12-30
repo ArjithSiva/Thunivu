@@ -10,12 +10,14 @@ import {
   type BadgeRoundStartPayload,
   type BadgesRevealPayload,
   type LiveKitTokenResponse,
+  type MinutesStatePayload,
   type PeerLeftPayload,
   type RoomSnapshot,
   type TimerSyncPayload,
   type TranscriptEntry,
 } from '@thunivu/shared';
 import { LeaveReportDrawer } from '../components/LeaveReportDrawer.js';
+import { MinutesBoxBar } from '../components/MinutesBoxBar.js';
 import { RoleCardDrawer } from '../components/RoleCardDrawer.js';
 import { ScaffolderDrawer } from '../components/ScaffolderDrawer.js';
 import { StudyCircleRing } from '../components/StudyCircleRing.js';
@@ -44,6 +46,7 @@ export function RoomPage() {
   const [selectedBadges, setSelectedBadges] = useState<Record<string, string>>({});
   const [badgesSubmitted, setBadgesSubmitted] = useState(false);
   const [badgesRevealed, setBadgesRevealed] = useState<BadgesRevealPayload | null>(null);
+  const [minutesState, setMinutesState] = useState<MinutesStatePayload | null>(null);
   const [draft, setDraft] = useState('');
   const [interimCaption, setInterimCaption] = useState('');
   const [transcriptRef] = useAutoAnimate<HTMLUListElement>();
@@ -98,6 +101,10 @@ export function RoomPage() {
 
     socket.on(SOCKET_EVENTS.BADGES_REVEAL, (payload: BadgesRevealPayload) => {
       setBadgesRevealed(payload);
+    });
+
+    socket.on(SOCKET_EVENTS.MINUTES_STATE, (payload: MinutesStatePayload) => {
+      setMinutesState(payload);
     });
 
     socket.connect();
@@ -413,6 +420,14 @@ export function RoomPage() {
           <p className="text-sm font-semibold leading-relaxed text-ink">{snapshot.promptText}</p>
         </div>
       )}
+
+      <MinutesBoxBar
+        roomId={roomId}
+        yourSessionPeerId={snapshot.yourSessionPeerId}
+        socketRef={socketRef}
+        minutesState={minutesState}
+        textOnlyMode={textOnlyMode}
+      />
 
       <StudyCircleRing
         topic={snapshot.subjectCode}

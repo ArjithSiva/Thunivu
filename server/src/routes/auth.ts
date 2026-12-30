@@ -26,6 +26,7 @@ import {
 } from '../middleware/auth.js';
 import { createRateLimiter, issueCsrfCookie, requireCsrf } from '../middleware/security.js';
 import type { EmailService } from '../services/email.js';
+import type { MinutesStore } from '../services/minutesStore.js';
 import type { SessionStore } from '../services/sessionStore.js';
 import { toPublicUser, type UserStore } from '../services/userStore.js';
 import type { VivaStore } from '../services/vivaStore.js';
@@ -58,9 +59,18 @@ export function createAuthRouter(options: {
   vivaStore?: VivaStore;
   wordBankStore?: WordBankStore;
   warmupStore?: WarmupStore;
+  minutesStore?: MinutesStore;
 }): Router {
-  const { appEnv, userStore, emailService, sessionStore, vivaStore, wordBankStore, warmupStore } =
-    options;
+  const {
+    appEnv,
+    userStore,
+    emailService,
+    sessionStore,
+    vivaStore,
+    wordBankStore,
+    warmupStore,
+    minutesStore,
+  } = options;
   const router = Router();
   const requireAuth = createRequireAuth(appEnv);
   const authRateLimit = createRateLimiter({
@@ -489,6 +499,9 @@ export function createAuthRouter(options: {
           recentCountThisWeek: 0,
           totalCompleted: 0,
         };
+        const minutesSummaries = minutesStore
+          ? await minutesStore.listSummariesForUser(userId)
+          : [];
 
         res.setHeader('Content-Disposition', 'attachment; filename="thunivu-my-data.json"');
         res.json({
@@ -498,6 +511,7 @@ export function createAuthRouter(options: {
           vivaSessions: privateVivas,
           wordBank,
           warmupStats: warmups,
+          minutesSummaries,
           badgeCounts,
           privacyNote:
             'Contains only your own data. No peer turns, peer emails, or badge giver IDs are included.',
@@ -546,6 +560,7 @@ export function createAuthRouter(options: {
           vivaStore?.deleteAllForUser(user.id),
           wordBankStore?.deleteAllForUser(user.id),
           warmupStore?.deleteAllForUser(user.id),
+          minutesStore?.deleteAllForUser(user.id),
           userStore.deleteById(user.id),
         ]);
 

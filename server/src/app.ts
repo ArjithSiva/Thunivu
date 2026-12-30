@@ -7,6 +7,7 @@ import type { AppEnv } from './config/env.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createFacultyRouter } from './routes/faculty.js';
 import { createHealthRouter } from './routes/health.js';
+import { createMinutesRouter } from './routes/minutes.js';
 import { createPartnersRouter } from './routes/partners.js';
 import { createRoomsRouter } from './routes/rooms.js';
 import { createScaffolderRouter } from './routes/scaffolder.js';
@@ -22,6 +23,12 @@ import { createEmailService, type EmailService } from './services/email.js';
 import { createFeedbackService, type FeedbackService } from './services/feedback.js';
 import { createServiceRegistry, type ServiceRegistry } from './services/index.js';
 import { createLiveKitService, type LiveKitService } from './services/livekit.js';
+import { createMinutesSummaryService, type MinutesSummaryService } from './services/minutes.js';
+import {
+  InMemoryMinutesStore,
+  MongoMinutesStore,
+  type MinutesStore,
+} from './services/minutesStore.js';
 import {
   InMemoryPartnerStore,
   MongoPartnerStore,
@@ -63,6 +70,8 @@ export interface AppDependencies {
   wordBankStore?: WordBankStore;
   warmupStore?: WarmupStore;
   partnerStore?: PartnerStore;
+  minutesStore?: MinutesStore;
+  minutesService?: MinutesSummaryService;
   cloudinaryService?: CloudinaryService;
   liveKitService?: LiveKitService;
   redis?: RedisAdapter;
@@ -102,6 +111,10 @@ export function createApp(appEnv: AppEnv, deps: AppDependencies = {}) {
   const partnerStore =
     deps.partnerStore ??
     (appEnv.MONGODB_URI ? new MongoPartnerStore() : new InMemoryPartnerStore());
+  const minutesStore =
+    deps.minutesStore ??
+    (appEnv.MONGODB_URI ? new MongoMinutesStore() : new InMemoryMinutesStore());
+  const minutesService = deps.minutesService ?? createMinutesSummaryService(appEnv);
   const liveKitService = deps.liveKitService ?? createLiveKitService(appEnv);
   const roomManager =
     deps.roomManager ?? new RoomManager({ appEnv, userStore, sessionStore });
@@ -130,12 +143,32 @@ export function createApp(appEnv: AppEnv, deps: AppDependencies = {}) {
       vivaStore,
       wordBankStore,
       warmupStore,
+      minutesStore,
     }),
   );
   app.use('/api/syllabus', createSyllabusRouter(syllabusStore));
   app.use(
     '/api/rooms',
-    createRoomsRouter({ appEnv, roomManager, liveKitService, userStore, sessionStore }),
+    createRoomsRouter({
+      appEnv,
+      roomManager,
+      liveKitService,
+      userStore,
+      sessionStore,
+      syllabusStore,
+    }),
+  );
+  app.use(
+    '/api/minutes',
+    createMinutesRouter({
+      appEnv,
+      roomManager,
+      sttService,
+      minutesStore,
+      minutesService,
+      syllabusStore,
+      redis,
+    }),
   );
   app.use('/api/stt', createSttRouter({ appEnv, sttService, redis }));
   app.use('/api/scaffolder', createScaffolderRouter({ appEnv, scaffolderService, redis }));

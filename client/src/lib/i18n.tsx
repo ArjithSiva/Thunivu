@@ -102,6 +102,16 @@ const MESSAGES = {
     en: 'Your word bank is empty',
     ta: 'உங்கள் சொல் வங்கி காலியாக உள்ளது',
   },
+
+  // Minutes Box (first-pass Tamil — flagged for native speaker review)
+  'minutes.title': { en: 'Minutes Box', ta: 'சுருக்கப் பெட்டி' },
+  'minutes.active': { en: 'Minutes Box active', ta: 'சுருக்கப் பெட்டி இயக்கத்தில்' },
+  'minutes.optIn': { en: 'Consent to summary', ta: 'சுருக்கத்திற்கு ஒப்புதல்' },
+  'minutes.stop': { en: 'Stop', ta: 'நிறுத்து' },
+  'minutes.offHint': {
+    en: 'Off by default. LiveKit never records; starts only when everyone consents.',
+    ta: 'இயல்பாக நிறுத்தப்பட்டுள்ளது. LiveKit பதிவு செய்யாது; அனைவரும் ஒப்புக்கொண்டால் மட்டுமே தொடங்கும்.',
+  },
 } as const;
 
 export type MessageKey = keyof typeof MESSAGES;

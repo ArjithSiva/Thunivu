@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Navigate } from 'react-router-dom';
-import { Calendar, Download, QrCode as QrCodeIcon, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { useNavigate, Navigate } from 'react-router-dom';
+import { AlertTriangle, Calendar, Download, FileText, QrCode as QrCodeIcon, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import {
   CsvImportResultSchema,
   FacultyAnalyticsResponseSchema,
+  FacultyGroupSummaryListResponseSchema,
   LogoUploadResponseSchema,
   SEEDED_SUBJECTS,
   SyllabusResponseSchema,
   type CsvImportResult,
   type FacultyAnalyticsResponse,
+  type FacultyGroupSummaryPublic,
   type LogoUploadResponse,
   type ScheduledSession,
 } from '@thunivu/shared';
@@ -28,9 +30,12 @@ const SAMPLE_CSV = [
 
 export function FacultyPage() {
   const { user, loading: authLoading } = useAuth();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('overview');
 
   const [analytics, setAnalytics] = useState<FacultyAnalyticsResponse | null>(null);
+  const [groupSummaries, setGroupSummaries] = useState<FacultyGroupSummaryPublic[]>([]);
+  const [startingTalkRoomId, setStartingTalkRoomId] = useState<string | null>(null);
   const [subjectFilter, setSubjectFilter] = useState('');
   const [scheduled, setScheduled] = useState<ScheduledSession[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -84,10 +89,44 @@ export function FacultyPage() {
     }
   }
 
+  async function loadGroupSummaries(subject = subjectFilter) {
+    try {
+      const q = subject ? `?subject=${encodeURIComponent(subject)}` : '';
+      const raw = await apiRequest<unknown>(`/api/minutes/faculty-group${q}`);
+      setGroupSummaries(FacultyGroupSummaryListResponseSchema.parse(raw).items);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function handleStartTalkRoom(s: ScheduledSession) {
+    setError(null);
+    setStartingTalkRoomId(s.id);
+    try {
+      const created = await apiRequest<{ roomId: string; joinCode: string }>('/api/rooms/private', {
+        method: 'POST',
+        body: {
+          subjectCode: s.subjectCode,
+          unitId: s.unitId,
+          level: 1,
+          scheduledSessionId: s.id,
+        },
+      });
+      navigate(`/room/${created.roomId}`);
+    } catch (err) {
+      setError(
+        err instanceof ApiRequestError ? err.message : 'Could not open this scheduled TalkRoom.',
+      );
+    } finally {
+      setStartingTalkRoomId(null);
+    }
+  }
+
   useEffect(() => {
     if (!user || (user.role !== 'faculty' && user.role !== 'admin')) return;
     void loadAnalytics(subjectFilter);
     void loadScheduled();
+    void loadGroupSummaries(subjectFilter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, subjectFilter]);
 
@@ -416,6 +455,71 @@ export function FacultyPage() {
                   ))}
                 </div>
               </section>
+              <section className="space-y-3 rounded-2xl border border-line bg-surface p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="inline-flex items-center gap-2 text-base font-bold text-teal-deep">
+                    <FileText className="h-4 w-4 text-teal" aria-hidden="true" />
+                    TalkRoom group summaries
+                  </h2>
+                  <span className="text-xs text-ink-muted">
+                    Anonymized · no names, scores, or rankings
+                  </span>
+                </div>
+                {groupSummaries.length === 0 ? (
+                  <p className="rounded-xl border border-line bg-paper p-4 text-xs leading-relaxed text-ink-muted">
+                    No group summaries yet. Group summaries are created only for faculty-scheduled
+                    TalkRooms where at least 3 participants gave unanimous consent.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {groupSummaries.map((gs) => (
+                      <article
+                        key={gs.id}
+                        className="space-y-2.5 rounded-xl border border-line bg-paper p-4 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-bold text-teal-deep">
+                            {gs.subjectCode} · {gs.topic}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-full border border-line-strong bg-surface px-2.5 py-0.5 text-[11px] text-ink">
+                              {gs.participantCount} consented
+                            </span>
+                            {gs.demoLabel && (
+                              <span className="rounded-full bg-amber px-2.5 py-0.5 text-[11px] font-semibold text-on-amber">
+                                {gs.demoLabel}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {gs.transcriptReliability !== 'ok' && (
+                          <div className="flex items-start gap-2 rounded-lg border border-amber/70 bg-amber-soft px-3 py-2 text-ink">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              <strong>Transcript may be unreliable:</strong>{' '}
+                              {gs.reliabilityNote ?? 'Mixed or noisy audio; partial summary shown.'}
+                            </span>
+                          </div>
+                        )}
+                        <p className="text-ink">
+                          <strong className="font-semibold text-teal-deep">Topics:</strong>{' '}
+                          {gs.topicsDiscussed.join(' · ')}
+                        </p>
+                        {gs.commonUsefulPhrases.length > 0 && (
+                          <p className="text-ink">
+                            <strong className="font-semibold text-teal-deep">Useful phrases:</strong>{' '}
+                            {gs.commonUsefulPhrases.join(' · ')}
+                          </p>
+                        )}
+                        <p className="text-ink-muted">
+                          <strong className="font-semibold text-ink">Suggested class step:</strong>{' '}
+                          {gs.suggestedClassNextStep}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
             </>
           )}
         </div>
@@ -612,6 +716,13 @@ export function FacultyPage() {
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          onClick={() => void handleStartTalkRoom(s)}
+                          disabled={startingTalkRoomId === s.id}
+                          className="min-h-9 px-3 text-xs"
+                        >
+                          {startingTalkRoomId === s.id ? 'Opening…' : 'Start TalkRoom'}
+                        </Button>
                         <button
                           type="button"
                           onClick={() => setOpenQrId((prev) => (prev === s.id ? null : s.id))}

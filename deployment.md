@@ -50,3 +50,11 @@ Then confirm manually:
 5. Bilingual Thought Scaffolder returns English cues from Tamil input.
 6. AI Viva Simulator (Dr. Arivu) runs Gentle & Exam modes and allows permanent deletion.
 7. Faculty Dashboard (`/faculty`) displays strictly anonymized aggregates only.
+
+## 5. Minutes Box Notes (Phase 1+ Privacy & Retention)
+- Uses existing `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, and `GEMINI_FALLBACK_MODEL` env vars — no new secret keys required.
+- Saved summaries expire automatically after **90 days** via MongoDB TTL indexes on `expiresAt` in `minutesSummaries` and `facultyGroupSummaries`.
+- Render single-instance memory protection caps ephemeral in-memory audio uploads at `2 MB` / `30s` per chunk, `40` chunks per participant, and `160` total chunks per room, with automatic RAM purge (`.unref()`) after `15` minutes idle or on finalize.
+- Faculty TalkRoom group summaries require a validated `scheduledSessionId` and at least `3` consented participants (anonymity floor).
+- Client audio capture rotates complete `25s` `MediaRecorder` cycles on an isolated cloned track (`audio/webm` / `audio/mp4` / `audio/ogg` via `isTypeSupported`) so LiveKit call audio is never interrupted or recorded.
+- Post-deploy manual check for Minutes Box: confirm unanimous consent gating (`2/3` stays off, `3/3` activates), Stop immediately halts capture, summary renders on `FeedbackPage` & `HistoryPage`, and Faculty TalkRoom summaries show strictly aggregate data with `>= 3` consented participants.

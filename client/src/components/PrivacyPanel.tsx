@@ -79,8 +79,8 @@ export function PrivacyPanel() {
             Privacy & Your Data
           </h2>
           <p className="mt-1 text-xs text-ink-muted">
-            Download a JSON copy of only your own turns, vivas, word bank, and badge counts, or
-            permanently delete your account.
+            Download a JSON copy of only your own turns, vivas, word bank, Minutes Box summaries,
+            and badge counts, or permanently delete your account.
           </p>
         </div>
 
@@ -121,8 +121,9 @@ export function PrivacyPanel() {
           className="space-y-3 rounded-xl border border-brick/40 bg-paper p-4"
         >
           <p className="text-xs leading-relaxed text-ink">
-            This permanently deletes your account, private Dr. Arivu viva sessions, word bank, and
-            warm-up history. Enter your password to confirm.
+            This permanently deletes your account, private Dr. Arivu viva sessions, word bank,
+            warm-up history, and your own Minutes Box summaries (without affecting other
+            participants’ copies). Enter your password to confirm.
           </p>
           <Input
             label="Confirm password"

@@ -118,7 +118,7 @@ export const LogoUploadResponseSchema = z.object({
 export type LogoUploadResponse = z.infer<typeof LogoUploadResponseSchema>;
 
 // ---------- My Word Bank ----------
-export const WordBankSourceSchema = z.enum(['manual', 'scaffolder', 'feedback', 'viva']);
+export const WordBankSourceSchema = z.enum(['manual', 'scaffolder', 'feedback', 'viva', 'minutes']);
 export type WordBankSource = z.infer<typeof WordBankSourceSchema>;
 
 export const WordBankItemSchema = z.object({

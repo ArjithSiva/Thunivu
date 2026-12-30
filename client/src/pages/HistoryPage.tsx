@@ -4,10 +4,13 @@ import { Link } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
 import {
   HistoryResponseSchema,
+  MinutesListResponseSchema,
   VivaSessionSchema,
   type HistoryResponse,
+  type MinutesSummaryPublic,
   type VivaSession,
 } from '@thunivu/shared';
+import { MinutesSummaryCard } from '../components/MinutesSummaryCard.js';
 import { PrivateTrendCard } from '../components/PrivateTrendCard.js';
 import { Button } from '../components/ui/Button.js';
 import { apiRequest, ApiRequestError } from '../lib/api.js';
@@ -22,6 +25,8 @@ export function HistoryPage() {
   const [expandedViva, setExpandedViva] = useState<Record<string, VivaSession>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [minutesItems, setMinutesItems] = useState<MinutesSummaryPublic[]>([]);
+  const [deletingMinutesId, setDeletingMinutesId] = useState<string | null>(null);
   const [vivaListRef] = useAutoAnimate<HTMLUListElement>();
 
   function loadHistory() {
@@ -34,6 +39,22 @@ export function HistoryPage() {
         ),
       )
       .finally(() => setLoading(false));
+
+    apiRequest<unknown>('/api/minutes')
+      .then((raw) => setMinutesItems(MinutesListResponseSchema.parse(raw).items))
+      .catch(() => undefined);
+  }
+
+  async function handleDeleteMinutes(id: string) {
+    setDeletingMinutesId(id);
+    try {
+      await apiRequest(`/api/minutes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setMinutesItems((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      setError('Could not delete that Minutes Box summary.');
+    } finally {
+      setDeletingMinutesId(null);
+    }
   }
 
   useEffect(() => {
@@ -291,6 +312,33 @@ export function HistoryPage() {
               );
             })}
           </ul>
+        )}
+      </section>
+
+      {/* Minutes Box Summaries (90-day retention, independent per-user copies) */}
+      <section aria-labelledby="minutes-heading" className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="minutes-heading" className="text-xl font-bold text-teal-deep">
+            Minutes Box summaries
+          </h2>
+          <span className="text-xs text-ink-muted">Kept for 90 days · delete anytime</span>
+        </div>
+        {minutesItems.length === 0 ? (
+          <div className="rounded-2xl border border-line bg-surface p-5 text-xs text-ink-muted">
+            No saved Minutes Box summaries yet. Minutes Box is off by default and only creates a
+            summary when everyone in a circle consents.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {minutesItems.map((item) => (
+              <MinutesSummaryCard
+                key={item.id}
+                summary={item}
+                onDelete={handleDeleteMinutes}
+                deleting={deletingMinutesId === item.id}
+              />
+            ))}
+          </div>
         )}
       </section>
 

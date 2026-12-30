@@ -7,6 +7,12 @@ import {
   BadgesRevealPayloadSchema,
   BadgeSubmitPayloadSchema,
   getTotalRoundsForGroup,
+  MINUTES_IDLE_PURGE_MS,
+  MINUTES_MAX_CHUNKS_PER_PARTICIPANT,
+  MINUTES_MAX_CHUNKS_PER_ROOM,
+  MinutesConsentUpdatePayloadSchema,
+  MinutesStatePayloadSchema,
+  MinutesStopPayloadSchema,
   RoomSnapshotSchema,
   SEEDED_PROMPTS,
   SOCKET_EVENTS,
@@ -15,6 +21,9 @@ import {
   QueueJoinPayloadSchema,
   type BadgeRoundPeer,
   type CircleRole,
+  type MinutesStatePayload,
+  type MinutesStatus,
+  type MinutesTranscriptReliability,
   type PromptLevel,
   type QueueStatusPayload,
   type RoomParticipant,
@@ -70,10 +79,21 @@ interface InternalParticipant {
   disconnectTimer: ReturnType<typeof setTimeout> | null;
 }
 
+export interface EphemeralMinutesChunk {
+  chunkId: string;
+  speakerPeerId: string;
+  text: string;
+  reliability: MinutesTranscriptReliability;
+  reliabilityNote: string | null;
+  durationSeconds: number;
+  createdAt: number;
+}
+
 export interface InternalRoom {
   roomId: string;
   mode: 'public' | 'private';
   joinCode: string | null;
+  scheduledSessionId: string | null;
   subjectCode: string;
   unitId: string;
   level: PromptLevel;
@@ -91,6 +111,15 @@ export interface InternalRoom {
   turnTimeout: ReturnType<typeof setTimeout> | null;
   transcript: TranscriptEntry[];
   fastTimers: boolean;
+  // Ephemeral Minutes Box state (strictly off by default, purged after finalize or idle timeout)
+  minutesStatus: MinutesStatus;
+  minutesConsentedUserIds: Set<string>;
+  minutesHistoricalConsentUserIds: Set<string>;
+  minutesChunks: EphemeralMinutesChunk[];
+  minutesFinalizeState: 'idle' | 'finalizing' | 'finalized';
+  minutesPurgeTimer: ReturnType<typeof setTimeout> | null;
+  minutesStoppedByName: string | null;
+  minutesPauseReason: string | null;
 }
 
 export interface RoomManagerOptions {
@@ -99,6 +128,7 @@ export interface RoomManagerOptions {
   sessionStore: SessionStore;
   twoPersonOfferMs?: number;
   disconnectGraceMs?: number;
+  minutesIdlePurgeMs?: number;
 }
 
 function makeJoinCode(): string {
@@ -125,10 +155,12 @@ export class RoomManager {
   private userToRoomId = new Map<string, string>();
   private readonly twoPersonOfferMs: number;
   private readonly disconnectGraceMs: number;
+  private readonly minutesIdlePurgeMs: number;
 
   constructor(private readonly options: RoomManagerOptions) {
     this.twoPersonOfferMs = options.twoPersonOfferMs ?? TWO_PERSON_OFFER_MS_DEFAULT;
     this.disconnectGraceMs = options.disconnectGraceMs ?? DISCONNECT_GRACE_MS_DEFAULT;
+    this.minutesIdlePurgeMs = options.minutesIdlePurgeMs ?? MINUTES_IDLE_PURGE_MS;
   }
 
   attachIO(io: SocketIOServer) {
@@ -162,6 +194,7 @@ export class RoomManager {
     level: PromptLevel;
     textOnly: boolean;
     useRealName: boolean;
+    scheduledSessionId?: string | null;
   }): Promise<{ roomId: string; joinCode: string; sessionPeerId: string }> {
     const user = await this.options.userStore.findById(input.userId);
     if (!user) throw new Error('USER_NOT_FOUND');
@@ -182,6 +215,7 @@ export class RoomManager {
       roomId,
       mode: 'private',
       joinCode,
+      scheduledSessionId: input.scheduledSessionId ?? null,
       subjectCode: input.subjectCode,
       unitId: input.unitId,
       level: input.level,
@@ -212,6 +246,14 @@ export class RoomManager {
       turnTimeout: null,
       transcript: [],
       fastTimers: false,
+      minutesStatus: 'off',
+      minutesConsentedUserIds: new Set(),
+      minutesHistoricalConsentUserIds: new Set(),
+      minutesChunks: [],
+      minutesFinalizeState: 'idle',
+      minutesPurgeTimer: null,
+      minutesStoppedByName: null,
+      minutesPauseReason: null,
     };
 
     this.rooms.set(roomId, room);
@@ -261,6 +303,14 @@ export class RoomManager {
     });
     this.userToRoomId.set(user.id, roomId);
 
+    // Auto-pause Minutes Box when a new participant joins so everyone consents again.
+    if (room.minutesStatus === 'active' || room.minutesStatus === 'awaiting_consent') {
+      room.minutesStatus = 'paused';
+      room.minutesPauseReason =
+        'A new participant joined. Minutes Box is paused until everyone consents again.';
+      this.emitMinutesState(room);
+    }
+
     return { roomId, sessionPeerId };
   }
 
@@ -292,14 +342,19 @@ export class RoomManager {
       const room = this.rooms.get(existingRoomId);
       const member = room?.participants.find((p) => !p.isBot && p.userId === userId);
       if (room && member && room.status !== 'ended') {
+        const wasDisconnected = !member.connected;
         if (member.disconnectTimer) {
           clearTimeout(member.disconnectTimer);
           member.disconnectTimer = null;
         }
         member.socketId = socket.id;
         member.connected = true;
+        if (wasDisconnected) {
+          this.pauseMinutesForReconnect(room, userId);
+        }
         void socket.join(room.roomId);
         socket.emit(SOCKET_EVENTS.ROOM_JOINED, this.buildSnapshot(room, member.sessionPeerId));
+        socket.emit(SOCKET_EVENTS.MINUTES_STATE, this.buildMinutesState(room));
         if (room.timerEndsAt) {
           socket.emit(SOCKET_EVENTS.TIMER_SYNC, this.buildTimerSync(room));
         }
@@ -329,14 +384,19 @@ export class RoomManager {
       const room = this.rooms.get(roomId);
       const member = room?.participants.find((p) => !p.isBot && p.userId === userId);
       if (!room || !member) return;
+      const wasDisconnected = !member.connected;
       if (member.disconnectTimer) {
         clearTimeout(member.disconnectTimer);
         member.disconnectTimer = null;
       }
       member.socketId = socket.id;
       member.connected = true;
+      if (wasDisconnected) {
+        this.pauseMinutesForReconnect(room, userId);
+      }
       void socket.join(room.roomId);
       socket.emit(SOCKET_EVENTS.ROOM_JOINED, this.buildSnapshot(room, member.sessionPeerId));
+      socket.emit(SOCKET_EVENTS.MINUTES_STATE, this.buildMinutesState(room));
       if (room.timerEndsAt) {
         socket.emit(SOCKET_EVENTS.TIMER_SYNC, this.buildTimerSync(room));
       }
@@ -367,6 +427,18 @@ export class RoomManager {
 
     socket.on(SOCKET_EVENTS.BADGE_SUBMIT, (rawPayload: unknown) => {
       void this.onBadgeSubmit(userId, rawPayload);
+    });
+
+    socket.on(SOCKET_EVENTS.MINUTES_CONSENT_UPDATE, (rawPayload: unknown) => {
+      const parsed = MinutesConsentUpdatePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      this.setMinutesConsent(parsed.data.roomId, userId, parsed.data.consent);
+    });
+
+    socket.on(SOCKET_EVENTS.MINUTES_STOP, (rawPayload: unknown) => {
+      const parsed = MinutesStopPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      this.stopMinutes(parsed.data.roomId, userId);
     });
 
     socket.on('ROOM_LEAVE_PERMANENT', (raw: unknown) => {
@@ -559,6 +631,7 @@ export class RoomManager {
       roomId,
       mode,
       joinCode: null,
+      scheduledSessionId: null,
       subjectCode: first.subjectCode,
       unitId: first.unitId,
       level: first.level,
@@ -576,6 +649,14 @@ export class RoomManager {
       turnTimeout: null,
       transcript: [],
       fastTimers: entries.some((e) => e.testFastTimers),
+      minutesStatus: 'off',
+      minutesConsentedUserIds: new Set(),
+      minutesHistoricalConsentUserIds: new Set(),
+      minutesChunks: [],
+      minutesFinalizeState: 'idle',
+      minutesPurgeTimer: null,
+      minutesStoppedByName: null,
+      minutesPauseReason: null,
     };
 
     this.rooms.set(roomId, room);
@@ -884,6 +965,12 @@ export class RoomManager {
     if (removed?.disconnectTimer) clearTimeout(removed.disconnectTimer);
     this.userToRoomId.delete(userId);
 
+    // Remove leaving peer from live Minutes consent set
+    room.minutesConsentedUserIds.delete(userId);
+    if (room.minutesStatus === 'active' || room.minutesStatus === 'awaiting_consent') {
+      this.emitMinutesState(room);
+    }
+
     const remainingHumans = room.participants.filter((p) => !p.isBot);
 
     if (remainingHumans.length === 2) {
@@ -946,6 +1033,15 @@ export class RoomManager {
     }
 
     await this.options.sessionStore.endSession(room.roomId, reason);
+
+    // Halt any new Minutes Box capture when the room ends, keeping already-consented
+    // chunks eligible for idempotent finalize until the idle auto-purge timer fires.
+    if (room.minutesStatus === 'active' || room.minutesStatus === 'awaiting_consent') {
+      room.minutesStatus = 'stopped';
+      room.minutesStoppedByName = 'Session ended';
+      this.emitMinutesState(room);
+    }
+    this.scheduleMinutesPurge(room);
 
     // Emit final room state
     for (const p of room.participants) {
@@ -1102,6 +1198,284 @@ export class RoomManager {
       durationSeconds: room.timerDurationSeconds,
       lowTimeWarningSeconds: 20,
     };
+  }
+
+  // ---------- Phase 1: Minutes Box consent, ephemeral chunks & RAM hygiene ----------
+
+  private buildMinutesState(room: InternalRoom): MinutesStatePayload {
+    const humans = room.participants.filter((p) => !p.isBot);
+    const consentedPeerIds = humans
+      .filter((p) => room.minutesConsentedUserIds.has(p.userId))
+      .map((p) => p.sessionPeerId);
+
+    return MinutesStatePayloadSchema.parse({
+      roomId: room.roomId,
+      status: room.minutesStatus,
+      consentedPeerIds,
+      consentedCount: consentedPeerIds.length,
+      totalHumans: humans.length,
+      chunkCount: room.minutesChunks.length,
+      maxChunks: MINUTES_MAX_CHUNKS_PER_ROOM,
+      hasPriorChunks: room.minutesChunks.length > 0,
+      stopBehavior: 'halt_new_keep_prior',
+      stoppedByDisplayName: room.minutesStoppedByName,
+      pauseReason: room.minutesPauseReason,
+    });
+  }
+
+  private emitMinutesState(room: InternalRoom) {
+    this.io?.to(room.roomId).emit(SOCKET_EVENTS.MINUTES_STATE, this.buildMinutesState(room));
+  }
+
+  private pauseMinutesForReconnect(room: InternalRoom, userId: string) {
+    if (room.minutesStatus !== 'active' && room.minutesStatus !== 'awaiting_consent') return;
+    room.minutesConsentedUserIds.delete(userId);
+    room.minutesStatus = 'paused';
+    room.minutesPauseReason =
+      'A participant reconnected. Minutes Box is paused until everyone consents again.';
+    this.emitMinutesState(room);
+  }
+
+  private scheduleMinutesPurge(room: InternalRoom) {
+    if (room.minutesPurgeTimer) {
+      clearTimeout(room.minutesPurgeTimer);
+    }
+    if (room.minutesChunks.length === 0 && room.minutesHistoricalConsentUserIds.size === 0) {
+      room.minutesPurgeTimer = null;
+      return;
+    }
+    room.minutesPurgeTimer = setTimeout(() => {
+      this.purgeMinutesMemory(room.roomId);
+    }, this.minutesIdlePurgeMs);
+    room.minutesPurgeTimer.unref?.();
+  }
+
+  getMinutesState(roomId: string): MinutesStatePayload | null {
+    const room = this.rooms.get(roomId);
+    if (!room) return null;
+    return this.buildMinutesState(room);
+  }
+
+  setMinutesConsent(roomId: string, userId: string, consent: boolean): MinutesStatePayload | null {
+    const room = this.rooms.get(roomId);
+    if (!room || room.status === 'ended') return null;
+    const member = room.participants.find((p) => !p.isBot && p.userId === userId);
+    if (!member) return null;
+
+    if (!consent) {
+      room.minutesConsentedUserIds.delete(userId);
+      if (room.minutesStatus === 'active') {
+        room.minutesStatus = 'stopped';
+        room.minutesStoppedByName = member.displayName;
+        room.minutesPauseReason = null;
+        this.scheduleMinutesPurge(room);
+      } else if (room.minutesConsentedUserIds.size === 0) {
+        room.minutesStatus = 'off';
+        room.minutesPauseReason = null;
+      } else {
+        room.minutesStatus = 'awaiting_consent';
+      }
+      const state = this.buildMinutesState(room);
+      this.emitMinutesState(room);
+      return state;
+    }
+
+    room.minutesConsentedUserIds.add(userId);
+    room.minutesStoppedByName = null;
+
+    const humans = room.participants.filter((p) => !p.isBot);
+    const allConsented =
+      humans.length >= 2 && humans.every((p) => room.minutesConsentedUserIds.has(p.userId));
+
+    if (allConsented) {
+      room.minutesStatus = 'active';
+      room.minutesPauseReason = null;
+      for (const h of humans) {
+        room.minutesHistoricalConsentUserIds.add(h.userId);
+      }
+    } else {
+      room.minutesStatus = 'awaiting_consent';
+    }
+
+    const state = this.buildMinutesState(room);
+    this.emitMinutesState(room);
+    return state;
+  }
+
+  /** Any participant can stop Minutes Box immediately (halts new capture, keeps prior consented chunks). */
+  stopMinutes(roomId: string, userId: string): MinutesStatePayload | null {
+    const room = this.rooms.get(roomId);
+    if (!room) return null;
+    const member = room.participants.find((p) => !p.isBot && p.userId === userId);
+    if (!member) return null;
+
+    room.minutesConsentedUserIds.delete(userId);
+    room.minutesStatus = 'stopped';
+    room.minutesStoppedByName = member.displayName;
+    room.minutesPauseReason = null;
+    this.scheduleMinutesPurge(room);
+
+    const state = this.buildMinutesState(room);
+    this.emitMinutesState(room);
+    return state;
+  }
+
+  canAcceptMinutesChunk(
+    roomId: string,
+    userId: string,
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Room not found.' };
+    }
+    const member = room.participants.find((p) => !p.isBot && p.userId === userId);
+    if (!member) {
+      return { ok: false, code: 'FORBIDDEN', message: 'Not a participant in this room.' };
+    }
+    if (room.status === 'ended') {
+      return { ok: false, code: 'ROOM_ENDED', message: 'Room has already ended.' };
+    }
+    const humans = room.participants.filter((p) => !p.isBot);
+    const unanimous =
+      humans.length >= 2 && humans.every((p) => room.minutesConsentedUserIds.has(p.userId));
+    if (room.minutesStatus !== 'active' || !unanimous) {
+      return {
+        ok: false,
+        code: 'CONSENT_REQUIRED',
+        message: 'Minutes Box requires consent from every participant in the room.',
+      };
+    }
+    if (room.minutesChunks.length >= MINUTES_MAX_CHUNKS_PER_ROOM) {
+      return {
+        ok: false,
+        code: 'CHUNK_CAP_REACHED',
+        message: 'Minutes Box reached the maximum number of audio chunks for this circle.',
+      };
+    }
+    const memberChunkCount = room.minutesChunks.filter(
+      (c) => c.speakerPeerId === member.sessionPeerId,
+    ).length;
+    if (memberChunkCount >= MINUTES_MAX_CHUNKS_PER_PARTICIPANT) {
+      return {
+        ok: false,
+        code: 'PARTICIPANT_CHUNK_CAP_REACHED',
+        message: 'You have reached the maximum number of audio chunks for this circle.',
+      };
+    }
+    return { ok: true };
+  }
+
+  recordMinutesChunk(
+    roomId: string,
+    chunk: EphemeralMinutesChunk,
+  ): { ok: true; chunkCount: number } | { ok: false; code: string; message: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Room not found.' };
+    }
+    const humans = room.participants.filter((p) => !p.isBot);
+    const unanimous =
+      humans.length >= 2 && humans.every((p) => room.minutesConsentedUserIds.has(p.userId));
+    if (room.minutesStatus !== 'active' || !unanimous) {
+      return {
+        ok: false,
+        code: 'CONSENT_REQUIRED',
+        message: 'Capture stopped or consent withdrawn; chunk discarded.',
+      };
+    }
+    if (room.minutesChunks.length >= MINUTES_MAX_CHUNKS_PER_ROOM) {
+      return {
+        ok: false,
+        code: 'CHUNK_CAP_REACHED',
+        message: 'Maximum chunks reached for this circle.',
+      };
+    }
+    const speakerChunkCount = room.minutesChunks.filter(
+      (c) => c.speakerPeerId === chunk.speakerPeerId,
+    ).length;
+    if (speakerChunkCount >= MINUTES_MAX_CHUNKS_PER_PARTICIPANT) {
+      return {
+        ok: false,
+        code: 'PARTICIPANT_CHUNK_CAP_REACHED',
+        message: 'Participant reached the maximum chunk cap for this circle.',
+      };
+    }
+    room.minutesChunks.push(chunk);
+    this.emitMinutesState(room);
+    return { ok: true, chunkCount: room.minutesChunks.length };
+  }
+
+  /** Idempotent finalize lock so multiple clients leaving together never trigger duplicate summaries. */
+  claimMinutesFinalize(roomId: string):
+    | {
+        claimed: true;
+        chunks: EphemeralMinutesChunk[];
+        consentedUserIds: string[];
+        subjectCode: string;
+        unitId: string;
+        topic: string;
+        scheduledSessionId: string | null;
+        participantCount: number;
+      }
+    | {
+        claimed: false;
+        reason: 'room_not_found' | 'already_finalized' | 'in_progress' | 'no_chunks';
+      } {
+    const room = this.rooms.get(roomId);
+    if (!room) return { claimed: false, reason: 'room_not_found' };
+    if (room.minutesFinalizeState === 'finalized') {
+      return { claimed: false, reason: 'already_finalized' };
+    }
+    if (room.minutesFinalizeState === 'finalizing') {
+      return { claimed: false, reason: 'in_progress' };
+    }
+    if (room.minutesChunks.length === 0) {
+      return { claimed: false, reason: 'no_chunks' };
+    }
+    room.minutesFinalizeState = 'finalizing';
+    return {
+      claimed: true,
+      chunks: [...room.minutesChunks],
+      consentedUserIds: [...room.minutesHistoricalConsentUserIds],
+      subjectCode: room.subjectCode,
+      unitId: room.unitId,
+      topic: room.activePromptText ?? `${room.subjectCode} · Unit ${room.unitId}`,
+      scheduledSessionId: room.scheduledSessionId,
+      participantCount: Math.max(
+        room.minutesHistoricalConsentUserIds.size,
+        room.participants.filter((p) => !p.isBot).length,
+      ),
+    };
+  }
+
+  completeMinutesFinalize(roomId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    room.minutesFinalizeState = 'finalized';
+    this.purgeMinutesMemory(roomId);
+  }
+
+  releaseMinutesFinalizeOnError(roomId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    if (room.minutesFinalizeState === 'finalizing') {
+      room.minutesFinalizeState = 'idle';
+    }
+  }
+
+  purgeMinutesMemory(roomId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    if (room.minutesPurgeTimer) {
+      clearTimeout(room.minutesPurgeTimer);
+      room.minutesPurgeTimer = null;
+    }
+    room.minutesChunks.length = 0;
+    room.minutesHistoricalConsentUserIds.clear();
+    room.minutesConsentedUserIds.clear();
+    if (room.minutesStatus === 'active' || room.minutesStatus === 'awaiting_consent') {
+      room.minutesStatus = 'stopped';
+    }
   }
 
   buildSnapshot(room: InternalRoom, yourSessionPeerId: string): RoomSnapshot {

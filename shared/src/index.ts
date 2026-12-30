@@ -14,3 +14,4 @@ export * from './schemas/feedback.js';
 export * from './schemas/viva.js';
 export * from './schemas/phase7.js';
 export * from './schemas/partners.js';
+export * from './schemas/minutes.js';

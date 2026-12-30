@@ -122,6 +122,7 @@ export const PrivateRoomCreateSchema = z.object({
   level: PromptLevelSchema.default(1),
   textOnly: z.boolean().default(false),
   useRealName: z.boolean().default(false),
+  scheduledSessionId: z.string().trim().min(1).max(80).optional(),
 });
 export type PrivateRoomCreate = z.infer<typeof PrivateRoomCreateSchema>;
 

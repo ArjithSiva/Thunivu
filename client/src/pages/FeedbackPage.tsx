@@ -3,13 +3,16 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Download, Mic, Square } from 'lucide-react';
 import {
+  MinutesSummaryPublicSchema,
   OwnTranscriptResponseSchema,
   SayItAgainResultSchema,
   SessionFeedbackResponseSchema,
   SttResponseSchema,
+  type MinutesSummaryPublic,
   type SayItAgainResult,
   type SessionFeedbackResponse,
 } from '@thunivu/shared';
+import { MinutesSummaryCard } from '../components/MinutesSummaryCard.js';
 import { SaveToWordBankButton } from '../components/SaveToWordBankButton.js';
 import { Button } from '../components/ui/Button.js';
 import { Select } from '../components/ui/Select.js';
@@ -33,6 +36,9 @@ export function FeedbackPage() {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [localAudioUrl, setLocalAudioUrl] = useState<string | null>(null);
+  const [minutesSummary, setMinutesSummary] = useState<MinutesSummaryPublic | null>(null);
+  const [minutesPending, setMinutesPending] = useState(false);
+  const [deletingMinutes, setDeletingMinutes] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const [listRef] = useAutoAnimate<HTMLUListElement>();
@@ -110,7 +116,60 @@ export function FeedbackPage() {
         setError(err instanceof ApiRequestError ? err.message : 'Unable to load session feedback.'),
       )
       .finally(() => setLoading(false));
+
+    // Smooth idempotent Minutes Box finalize / lookup (handles concurrent 202 gracefully).
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    const abortController = new AbortController();
+    async function resolveMinutes(attempt = 0) {
+      try {
+        const csrf = await ensureCsrfToken();
+        if (cancelled) return;
+        const res = await fetch(
+          `/api/minutes/rooms/${encodeURIComponent(sessionId)}/finalize`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'x-csrf-token': csrf },
+            signal: abortController.signal,
+          },
+        );
+        if (cancelled) return;
+        if (res.status === 202 && attempt < 3) {
+          setMinutesPending(true);
+          retryTimer = window.setTimeout(() => void resolveMinutes(attempt + 1), 1500);
+          return;
+        }
+        setMinutesPending(false);
+        if (!res.ok) return; // 409 NO_MINUTES_DATA when Minutes Box was not used
+        const json = (await res.json()) as { summary?: unknown };
+        if (json.summary) {
+          const parsed = MinutesSummaryPublicSchema.safeParse(json.summary);
+          if (parsed.success) setMinutesSummary(parsed.data);
+        }
+      } catch {
+        if (!cancelled) setMinutesPending(false);
+      }
+    }
+    void resolveMinutes(0);
+    return () => {
+      cancelled = true;
+      abortController.abort();
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
   }, [sessionId]);
+
+  async function handleDeleteMinutes(id: string) {
+    setDeletingMinutes(true);
+    try {
+      await apiRequest(`/api/minutes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setMinutesSummary(null);
+    } catch {
+      setError('Could not delete that Minutes Box summary.');
+    } finally {
+      setDeletingMinutes(false);
+    }
+  }
 
   async function handleDownloadTranscript() {
     if (!sessionId) return;
@@ -316,6 +375,23 @@ export function FeedbackPage() {
           </p>
         )}
       </section>
+
+      {/* Minutes Box summary (Option A) */}
+      {minutesPending && (
+        <div
+          role="status"
+          className="rounded-2xl border border-line bg-surface px-4 py-3 text-xs text-ink-muted"
+        >
+          Preparing your gentle Minutes Box summary…
+        </div>
+      )}
+      {minutesSummary && (
+        <MinutesSummaryCard
+          summary={minutesSummary}
+          onDelete={handleDeleteMinutes}
+          deleting={deletingMinutes}
+        />
+      )}
 
       {/* Say it again */}
       <section className="space-y-4 rounded-2xl border border-teal/40 bg-surface p-5">

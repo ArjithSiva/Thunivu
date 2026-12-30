@@ -12,6 +12,7 @@ import { requireCsrf } from '../middleware/security.js';
 import type { RoomManager } from '../rooms/roomManager.js';
 import type { LiveKitService } from '../services/livekit.js';
 import type { SessionStore } from '../services/sessionStore.js';
+import type { SyllabusStore } from '../services/syllabusStore.js';
 import type { UserStore } from '../services/userStore.js';
 
 export function createRoomsRouter(options: {
@@ -20,8 +21,9 @@ export function createRoomsRouter(options: {
   liveKitService: LiveKitService;
   userStore: UserStore;
   sessionStore: SessionStore;
+  syllabusStore?: SyllabusStore;
 }): Router {
-  const { appEnv, roomManager, liveKitService, userStore, sessionStore } = options;
+  const { appEnv, roomManager, liveKitService, userStore, sessionStore, syllabusStore } = options;
   const router = Router();
   const requireAuth = createRequireAuth(appEnv);
 
@@ -41,6 +43,40 @@ export function createRoomsRouter(options: {
           });
           return;
         }
+        if (parsed.data.scheduledSessionId) {
+          if (req.auth!.role !== 'faculty' && req.auth!.role !== 'admin') {
+            res.status(403).json({
+              error: {
+                code: 'FORBIDDEN',
+                message: 'Only faculty can link a TalkRoom to a scheduled session.',
+              },
+            });
+            return;
+          }
+          if (!syllabusStore) {
+            res.status(400).json({
+              error: {
+                code: 'SCHEDULED_SESSION_INVALID',
+                message: 'Scheduled session verification is unavailable.',
+              },
+            });
+            return;
+          }
+          const syllabus = await syllabusStore.getSyllabus();
+          const scheduled = syllabus.scheduledSessions.find(
+            (s) => s.id === parsed.data.scheduledSessionId,
+          );
+          if (!scheduled || scheduled.subjectCode !== parsed.data.subjectCode) {
+            res.status(400).json({
+              error: {
+                code: 'SCHEDULED_SESSION_INVALID',
+                message: 'No matching faculty-scheduled TalkRoom found for that subject.',
+              },
+            });
+            return;
+          }
+        }
+
         const created = await roomManager.createPrivateRoom({
           userId: req.auth!.userId,
           ...parsed.data,
