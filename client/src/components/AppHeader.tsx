@@ -14,9 +14,9 @@ export function AppHeader() {
 
   return (
     <header className="border-b border-line bg-paper">
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <Link to="/" className="inline-flex items-center gap-2.5 text-teal-deep">
-          <ThunivuMark className="h-9 w-9" />
+      <div className="mx-auto flex w-full max-w-[90rem] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:flex-nowrap lg:px-8">
+        <Link to="/" className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap text-teal-deep">
+          <ThunivuMark className="h-9 w-9 shrink-0" />
           <span className="flex items-baseline gap-2">
             <span className="text-xl font-bold tracking-tight" style={{ fontFamily: 'var(--font-display)' }}>
               Thunivu
@@ -31,10 +31,10 @@ export function AppHeader() {
           </span>
         </Link>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 lg:flex-nowrap">
           <Link
             to="/about"
-            className="hidden min-h-11 items-center px-2 text-xs font-medium text-ink-muted hover:text-ink sm:inline-flex"
+            className="hidden min-h-11 shrink-0 items-center whitespace-nowrap px-2 text-xs font-medium text-ink-muted hover:text-ink sm:inline-flex"
           >
             {t('nav.aboutDemo')}
           </Link>
@@ -43,7 +43,7 @@ export function AppHeader() {
             onClick={toggleLang}
             aria-label="Switch interface language between English and Tamil"
             aria-pressed={lang === 'ta'}
-            className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink hover:border-teal"
+            className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink hover:border-teal"
           >
             <span className={lang === 'en' ? 'text-teal-deep' : 'text-ink-muted'}>EN</span>
             <span className="mx-1 text-ink-muted">/</span>
@@ -60,45 +60,47 @@ export function AppHeader() {
             onClick={toggleLowData}
             aria-pressed={lowData}
             title="Toggle Low-Data Mode (defaults to text-only rooms & reduced motion)"
-            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
+            className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-semibold ${
               lowData
                 ? 'border-amber bg-amber text-on-amber'
                 : 'border-line bg-surface text-ink-muted hover:border-teal hover:text-ink'
             }`}
           >
-            <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+            <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">{lowData ? t('nav.lowDataOn') : t('nav.lowData')}</span>
           </button>
-          <ThemeToggle />
+          <div className="shrink-0">
+            <ThemeToggle />
+          </div>
           {user ? (
             <>
               <Link
                 to="/word-bank"
-                className="hidden min-h-11 items-center px-2 text-xs font-medium text-ink-muted hover:text-ink sm:inline-flex"
+                className="hidden min-h-11 shrink-0 items-center whitespace-nowrap px-2 text-xs font-medium text-ink-muted hover:text-ink sm:inline-flex"
               >
                 {t('nav.wordBank')}
               </Link>
               <Link
                 to="/history"
-                className="hidden min-h-11 items-center px-2 text-xs font-medium text-ink-muted hover:text-ink sm:inline-flex"
+                className="hidden min-h-11 shrink-0 items-center whitespace-nowrap px-2 text-xs font-medium text-ink-muted hover:text-ink sm:inline-flex"
               >
                 {t('nav.history')}
               </Link>
               {(user.role === 'faculty' || user.role === 'admin') && (
                 <Link
                   to="/faculty"
-                  className="inline-flex min-h-11 items-center rounded-full border border-teal px-3.5 text-xs font-semibold text-teal-deep hover:bg-paper"
+                  className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-teal px-3 text-xs font-semibold text-teal-deep hover:bg-paper"
                 >
                   {t('nav.faculty')}
                 </Link>
               )}
               <Link
                 to="/dashboard"
-                className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink hover:border-teal"
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-ink hover:border-teal"
               >
                 {t('nav.dashboard')}
               </Link>
-              <Button variant="ghost" onClick={() => void logout()} className="px-3 text-xs">
+              <Button variant="ghost" onClick={() => void logout()} className="shrink-0 whitespace-nowrap px-2.5 text-xs">
                 {t('nav.signOut')}
               </Button>
             </>
@@ -106,13 +108,13 @@ export function AppHeader() {
             <>
               <Link
                 to="/login"
-                className="inline-flex min-h-11 items-center rounded-full border border-line-strong bg-surface px-4 text-xs font-semibold text-ink hover:border-teal"
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line-strong bg-surface px-4 text-xs font-semibold text-ink hover:border-teal"
               >
                 {t('nav.logIn')}
               </Link>
               <Link
                 to="/register"
-                className="inline-flex min-h-11 items-center rounded-full bg-teal px-4 text-xs font-semibold text-on-teal hover:bg-teal-deep"
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full bg-teal px-4 text-xs font-semibold text-on-teal hover:bg-teal-deep"
               >
                 {t('nav.signUp')}
               </Link>
